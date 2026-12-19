@@ -30,5 +30,5 @@ Open http://localhost:3000. The production build generates a static site in `out
 
 ## Vercel
 
-Import the repository into Vercel, selecting this project folder as the root directory if needed. Use the build command `npm run build` and output directory `out`. No backend, API keys, or environment variables are required. The deployed HTTPS site supports PWA installation.
+Import the repository into Vercel, selecting this project folder as the root directory if needed. The `vercel.json` configuration selects the **Other** framework preset, runs `npm run build`, and serves the static `out` directory. No backend, API keys, or environment variables are required. The deployed HTTPS site supports PWA installation.
 
