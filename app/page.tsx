@@ -19,6 +19,8 @@ const paths: Record<string, ReactNode> = {
   settings: <><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="currentColor"/><circle cx="15" cy="17" r="3" fill="currentColor"/></>,
   chev: <path d="m9 18 6-6-6-6"/>,
   monitor: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></>,
+  moon: <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1a9 9 0 1 0 10.25 10.25Z"/>,
+  sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></>,
   edit: <><path d="m15 4 5 5M4 20l5-1L21 7l-4-4L5 15z"/></>,
   info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
@@ -30,7 +32,43 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 }
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 const storageKey = "tableform-workspaces-v1";
+const themeStorageKey = "tableform-theme";
 const newSheet = (name = "برگه بدون عنوان", blocks: Block[] = []): Sheet => ({ id: crypto.randomUUID(), name, blocks, settings: { ...defaults }, selected: -1 });
+
+function ThemeToggle() {
+  const [dark, setDark] = useState(false);
+
+  function applyTheme(isDark: boolean) {
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark ? "#15221e" : "#16745c");
+    setDark(isDark);
+  }
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => {
+      let stored: string | null = null;
+      try { stored = localStorage.getItem(themeStorageKey); } catch { /* use system preference */ }
+      applyTheme(stored === "dark" || (stored !== "light" && preference.matches));
+    };
+    const timer = window.setTimeout(sync, 0);
+    preference.addEventListener("change", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      clearTimeout(timer);
+      preference.removeEventListener("change", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  function toggle() {
+    const next = document.documentElement.dataset.theme !== "dark";
+    applyTheme(next);
+    try { localStorage.setItem(themeStorageKey, next ? "dark" : "light"); } catch { /* theme still works */ }
+  }
+
+  return <button type="button" className="button theme-toggle" onClick={toggle} aria-label="تم تیره" aria-pressed={dark} title={dark ? "تغییر به تم روشن" : "تغییر به تم تیره"}><span className="theme-moon"><Icon name="moon" size={19}/></span><span className="theme-sun"><Icon name="sun" size={19}/></span></button>;
+}
 
 function Switch({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: () => void }) {
   return <label className="setting-toggle"><span><strong>{title}</strong><small>{description}</small></span><input type="checkbox" checked={checked} onChange={onChange}/><span className="switch" aria-hidden="true"/></label>;
@@ -198,7 +236,7 @@ export default function Home() {
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand" aria-label="tableForm"><span className="brand-mark"><Icon name="grid" size={23}/></span><span className="brand-name"><span className="brand-wordmark" dir="ltr">table<span className="brand-accent">Form</span></span><small>فضای کاری اسناد</small></span></div>
-      <div className="top-actions"><span className="privacy"><Icon name="shield" size={16}/> <span>خصوصی · روی دستگاه</span></span><button className="button install-button" onClick={installApp}><Icon name="monitor" size={17}/> نصب برنامه</button><button className="button primary" onClick={() => inputRef.current?.click()} disabled={busy}><Icon name="plus" size={19}/> باز کردن سند</button></div>
+      <div className="top-actions"><span className="privacy"><Icon name="shield" size={16}/> <span>خصوصی · روی دستگاه</span></span><ThemeToggle/><button className="button install-button" onClick={installApp}><Icon name="monitor" size={17}/> نصب برنامه</button><button className="button primary" onClick={() => inputRef.current?.click()} disabled={busy} aria-label="باز کردن سند"><Icon name="plus" size={19}/><span className="open-label">باز کردن سند</span></button></div>
     </header>
     <input type="file" accept=".docx,.html,.htm,.txt" ref={inputRef} onChange={e => void importFile(e.target.files?.[0])} hidden/>
     <nav className="tabs" aria-label="فضاهای کاری اسناد">
