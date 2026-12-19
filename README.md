@@ -1,36 +1,34 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+﻿# tableForm
 
-## Getting Started
+برنامه‌ای فارسی و راست‌چین برای تبدیل جدول‌های Word به کد HTML سازگار با قالب رسمی.
 
-First, run the development server:
+## استفاده
 
-```bash
+- یک فایل DOCX را باز کنید یا جدول را مستقیماً از Word کپی و جای‌گذاری کنید.
+- از فهرست محتوای سند، جدول دلخواه یا کل سند را انتخاب کنید.
+- تنظیمات جهت متن، سطرهای عنوان و جمع را بررسی کنید.
+- کد HTML را کپی کنید یا به صورت فایل دانلود کنید. برای جای‌گذاری مستقیم در ویرایشگر HTML، گزینه قطعه کد HTML نیز در دسترس است.
+- برای اسناد مختلف می‌توانید چند برگه باز کنید. اسناد در مرورگر همان دستگاه ذخیره می‌شوند.
+
+فایل‌های DOCX، HTML و TXT پشتیبانی می‌شوند. فایل‌های DOC قدیمی را ابتدا در Word به DOCX تبدیل کنید. تمرکز برنامه بر متن و جدول‌های بدنه سند است؛ از تصاویر، پاورقی‌ها و اشیای پیچیده Word خروجی کامل ایجاد نمی‌کند.
+
+## Development
+
+```powershell
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Production / offline testing:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```powershell
+npm run build
+npm start
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open http://localhost:3000. The production build generates a static site in `out/` and an automatically versioned service worker. Once the app finishes caching, install it using Chrome or Edge's install button. It can then open and process files offline.
 
-## Learn More
+## Vercel
 
-To learn more about Next.js, take a look at the following resources:
+Import the repository into Vercel, selecting this project folder as the root directory if needed. Use the build command `npm run build` and output directory `out`. No backend, API keys, or environment variables are required. The deployed HTTPS site supports PWA installation.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
