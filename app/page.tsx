@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { defaults, example, formattedText, fragment, htmlDocument, parseDocx, parseHtml, parseText, plainText, type Block, type Sheet, type TableFormatting } from "@/lib/formatter";
+import { defaults, formattedText, fragment, htmlDocument, parseDocx, parseHtml, parseText, plainText, type Block, type Sheet, type TableFormatting } from "@/lib/formatter";
 
 const paths: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12M15 9v12M3 15h18"/></>,
@@ -33,7 +33,8 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 const storageKey = "tableform-workspaces-v1";
 const themeStorageKey = "tableform-theme";
-const newSheet = (name = "برگه بدون عنوان", blocks: Block[] = []): Sheet => ({ id: crypto.randomUUID(), name, blocks, settings: { ...defaults }, selected: -1 });
+const initialSheet: Sheet = { id: "initial", name: "برگه بدون عنوان", blocks: [], settings: { ...defaults }, selected: -1 };
+const newSheet = (name = initialSheet.name, blocks: Block[] = []): Sheet => ({ ...initialSheet, id: crypto.randomUUID(), name, blocks, settings: { ...defaults } });
 
 function ThemeToggle() {
   const [dark, setDark] = useState(false);
@@ -75,8 +76,8 @@ function Switch({ title, description, checked, onChange }: { title: string; desc
 }
 
 export default function Home() {
-  const [sheets, setSheets] = useState<Sheet[]>([example]);
-  const [activeId, setActiveId] = useState(example.id);
+  const [sheets, setSheets] = useState<Sheet[]>([initialSheet]);
+  const [activeId, setActiveId] = useState(initialSheet.id);
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(true);
   const [view, setView] = useState<"text" | "fragment" | "document" | "preview">("text");
@@ -118,8 +119,10 @@ export default function Home() {
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || "null");
         if (stored?.sheets?.length && stored.sheets.every((s: Sheet) => Array.isArray(s.blocks) && s.settings && typeof s.id === "string")) {
-          setSheets(stored.sheets);
-          setActiveId(stored.activeId);
+          const restored: Sheet[] = stored.sheets.filter((s: Sheet) => s.id !== "example");
+          if (!restored.length) restored.push(initialSheet);
+          setSheets(restored);
+          setActiveId(restored.some(s => s.id === stored.activeId) ? stored.activeId : restored[0].id);
         }
       } catch { setSaved(false); }
       setLoaded(true);
@@ -162,7 +165,7 @@ export default function Home() {
   }
   function addSheet(name?: string, content?: Block[]) {
     const next = newSheet(name, content);
-    setSheets(current => [...current, next]);
+    setSheets(current => content && current.length === 1 && current[0].id === initialSheet.id && !current[0].blocks.length ? [next] : [...current, next]);
     setActiveId(next.id);
     setView("text");
     setEditingTable(null);
@@ -173,7 +176,7 @@ export default function Home() {
   }
   function closeSheet(id: string) {
     const closing = sheets.find(s => s.id === id);
-    if (closing?.blocks.length && id !== "example" && !window.confirm(`برگه «${closing.name}» بسته و فضای کاری ذخیره‌شده حذف شود؟`)) return;
+    if (closing?.blocks.length && !window.confirm(`برگه «${closing.name}» بسته و فضای کاری ذخیره‌شده حذف شود؟`)) return;
     const remaining = sheets.filter(s => s.id !== id);
     if (!remaining.length) remaining.push(newSheet());
     setSheets(remaining);

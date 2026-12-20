@@ -12,27 +12,6 @@ const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;
 const content = (text: string) => escape(text).replace(/\r?\n/g, "<br>");
 const numericPattern = /^[\s\d\u06f0-\u06f9\u0660-\u0669.,/\-+%٪٬٫،()]+$/;
 
-export const example: Sheet = {
-  id: "example", name: "سند نمونه", selected: 1, settings: { ...defaults },
-  blocks: [
-    { kind: "paragraph", text: "گزارش واریزی‌ها و مبالغ پرداخت‌شده" },
-    { kind: "table", headerRows: 2, footer: true, rows: [
-      [cell("ردیف", 1, 2), cell("تاریخ", 1, 2), cell("واریز کننده وجه", 2), cell("جمع", 1, 2), cell("دریافت‌کننده", 1, 2)],
-      [cell("خواهان"), cell("فرزند خواهان")],
-      ...[
-        ["1", "6/8/403", "450.000.000", "", "450.000.000", "نمونه الف"],
-        ["2", "7/9/403", "100.000.000", "", "100.000.000", "نمونه الف"],
-        ["3", "6/10/403", "80.000.000", "", "80.000.000", "نمونه ب"],
-        ["4", "2/11/403", "100.000.000", "", "100.000.000", "نمونه ب"],
-        ["5", "13/2/405", "60.000.000", "", "60.000.000", "نمونه ج"],
-        ["6", "24/1/405", "", "70.000.000", "70.000.000", "نمونه ج"],
-      ].map(row => row.map(value => cell(value))),
-      [cell("جمع", 2), cell("790.000.000"), cell("70.000.000"), cell("860.000.000"), cell("")],
-    ] },
-    { kind: "paragraph", text: "جمع مبالغ مطابق جدول فوق محاسبه شده است." },
-  ],
-};
-
 export const tableStyle = "width: 100%; border-collapse: collapse; table-layout: fixed;";
 const cellStyle = "border: 1px solid #444; padding: 10px 7px; text-align: center; vertical-align: middle; overflow-wrap: anywhere;";
 export const documentCss = (direction: Settings["direction"]) => `body { font-family: Tahoma, Arial, sans-serif; direction: ${direction}; margin: 32px; color: #222; }
