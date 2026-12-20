@@ -1,7 +1,8 @@
 ﻿export type Cell = { text: string; colspan: number; rowspan: number };
-export type Table = { kind: "table"; rows: Cell[][]; headerRows: number; footer: boolean };
+export type Table = { kind: "table"; rows: Cell[][]; headerRows: number; footer: boolean; formatting?: TableFormatting };
 export type Block = Table | { kind: "paragraph"; text: string };
 export type Settings = { direction: "rtl" | "ltr"; numeric: boolean; inline: boolean; header: boolean; footer: boolean; output?: "document" | "fragment" };
+export type TableFormatting = Partial<Omit<Settings, "output">> & { headerRows?: number; hasFooter?: boolean };
 export type Sheet = { id: string; name: string; blocks: Block[]; settings: Settings; selected: number };
 export const defaults: Settings = { direction: "rtl", numeric: true, inline: true, header: true, footer: true };
 const cell = (text: string, colspan = 1, rowspan = 1): Cell => ({ text, colspan, rowspan });
@@ -44,13 +45,14 @@ p { white-space: pre-wrap; }
 @media print { body { margin: 10mm; } }`;
 
 export function tableHtml(table: Table, settings: Settings) {
+  settings = { ...settings, ...table.formatting };
   // A row-spanning cell cannot cross HTML row groups.
-  let headerEnd = settings.header ? Math.min(table.headerRows, table.rows.length) : 0;
+  let headerEnd = settings.header ? Math.min(table.formatting?.headerRows ?? table.headerRows, table.rows.length) : 0;
   for (let i = 0; i < headerEnd; i++) {
     for (const c of table.rows[i]) headerEnd = Math.min(table.rows.length, Math.max(headerEnd, i + c.rowspan));
   }
   const last = table.rows.length - 1;
-  const footer = settings.footer && table.footer && last >= headerEnd &&
+  const footer = settings.footer && (table.formatting?.hasFooter ?? table.footer) && last >= headerEnd &&
     !table.rows.slice(0, last).some((row, i) => row.some(c => i + c.rowspan > last));
   const rows = table.rows.map((row, i) => {
     const tag = i < headerEnd ? "th" : "td";
@@ -67,6 +69,10 @@ export function tableHtml(table: Table, settings: Settings) {
 
 export function fragment(blocks: Block[], settings: Settings) {
   return blocks.map(b => b.kind === "table" ? tableHtml(b, settings) : `<p dir="${settings.direction}"${settings.inline ? ' style="font-family: Tahoma, Arial, sans-serif; white-space: pre-wrap;"' : ""}>${content(b.text)}</p>`).join("\n\n");
+}
+
+export function formattedText(blocks: Block[], settings: Settings) {
+  return blocks.map(block => block.kind === "table" ? tableHtml(block, settings) : block.text).join("\n");
 }
 
 export function htmlDocument(blocks: Block[], settings: Settings, title: string) {
@@ -132,7 +138,7 @@ export function parseHtml(html: string): Block[] {
 }
 
 export function parseText(text: string): Block[] {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   let rows: Cell[][] = [];
   const flush = () => {
@@ -141,15 +147,14 @@ export function parseText(text: string): Block[] {
   };
   for (const line of lines) {
     if (line.includes("\t")) rows.push(line.split("\t").map(v => cell(v)));
-    else { flush(); if (line.trim()) blocks.push({ kind: "paragraph", text: line }); }
+    else { flush(); blocks.push({ kind: "paragraph", text: line }); }
   }
   flush();
   return blocks;
 }
 
-// Read only the main Word document XML from the ZIP central directory.
-async function documentXml(file: File) {
-  const data = await file.arrayBuffer();
+// Read a Word XML part from the ZIP central directory.
+async function documentXml(data: ArrayBuffer, path = "word/document.xml") {
   const view = new DataView(data);
   let end = data.byteLength - 22;
   const min = Math.max(0, data.byteLength - 65557);
@@ -162,7 +167,7 @@ async function documentXml(file: File) {
     if (view.getUint32(offset, true) !== 0x02014b50) throw new Error("فایل Word آسیب دیده است.");
     const length = view.getUint16(offset + 28, true);
     const name = new TextDecoder().decode(buffer.subarray(offset + 46, offset + 46 + length));
-    if (name === "word/document.xml") {
+    if (name === path) {
       const method = view.getUint16(offset + 10, true);
       const size = view.getUint32(offset + 20, true);
       const expanded = view.getUint32(offset + 24, true);
@@ -177,21 +182,67 @@ async function documentXml(file: File) {
     }
     offset += 46 + length + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
   }
-  throw new Error("محتوای سند Word پیدا نشد.");
+  if (path === "word/document.xml") throw new Error("محتوای سند Word پیدا نشد.");
+  return "";
 }
 
 const child = (el: Element | undefined, name: string) => Array.from(el?.children || []).find(c => c.localName === name);
 const children = (el: Element, name: string) => Array.from(el.children).filter(c => c.localName === name);
 const attr = (el: Element | undefined, key: string) => el?.getAttributeNS(el.namespaceURI, key) ?? el?.getAttribute("w:" + key);
-function wordText(el: Element): string {
+type NumberPrefix = (paragraph: Element) => string;
+
+function numberingPrefix(xml: Document): NumberPrefix {
+  const root = xml.documentElement;
+  const numbers = new Map(children(root, "num").map(num => [attr(num, "numId"), num]));
+  const definitions = new Map(children(root, "abstractNum").map(num => [attr(num, "abstractNumId"), num]));
+  const counters = new Map<string, number[]>();
+  return paragraph => {
+    const properties = child(child(paragraph, "pPr"), "numPr");
+    const id = attr(child(properties, "numId"), "val");
+    if (!id || id === "0") return "";
+    const level = Number(attr(child(properties, "ilvl"), "val") || 0);
+    const num = numbers.get(id);
+    const definition = definitions.get(attr(child(num, "abstractNumId"), "val"));
+    if (!definition || !num || level < 0 || level > 8) return "";
+    const getLevel = (index: number) => {
+      const override = children(num, "lvlOverride").find(item => Number(attr(item, "ilvl")) === index);
+      const base = children(definition, "lvl").find(item => Number(attr(item, "ilvl")) === index);
+      const spec = child(override, "lvl") || base;
+      return { spec, start: Number(attr(child(override, "startOverride"), "val") ?? attr(child(spec, "start"), "val") ?? 1) };
+    };
+    const { spec, start } = getLevel(level);
+    const pattern = attr(child(spec, "lvlText"), "val");
+    if (!pattern) return "";
+    const values = counters.get(id) || [];
+    values[level] = values[level] === undefined ? start : values[level] + 1;
+    values.length = level + 1;
+    counters.set(id, values);
+    const format = attr(child(spec, "numFmt"), "val");
+    if (format === "none") return "";
+    const label = pattern.replace(/%([1-9])/g, (_, digit: string) => {
+      const index = Number(digit) - 1;
+      const item = getLevel(index);
+      const value = values[index] ?? item.start;
+      const kind = attr(child(item.spec, "numFmt"), "val");
+      if (kind === "decimalZero") return String(value).padStart(2, "0");
+      if ((kind === "lowerLetter" || kind === "upperLetter") && value >= 1 && value <= 26) return String.fromCharCode((kind === "lowerLetter" ? 96 : 64) + value);
+      return String(value);
+    }).replace(/[\uE000-\uF8FF]/g, "•");
+    return label + (attr(child(spec, "suff"), "val") === "nothing" ? "" : " ");
+  };
+}
+
+function wordText(el: Element, prefix: NumberPrefix): string {
   if (el.localName === "t") return el.textContent || "";
   if (["br", "cr"].includes(el.localName)) return "\n";
   if (el.localName === "tab") return "\t";
   if (["del", "instrText", "pPr", "rPr", "tcPr", "tblPr", "trPr"].includes(el.localName)) return "";
-  return Array.from(el.children).map(wordText).join("") + (el.localName === "p" ? "\n" : "");
+  const paragraph = el.localName === "p";
+  const label = paragraph ? prefix(el) : "";
+  return label + Array.from(el.children).map(c => wordText(c, prefix)).join("") + (paragraph ? "\n" : "");
 }
 const span = (el: Element | undefined) => Math.max(1, Math.min(256, Number(attr(el, "val")) || 1));
-function wordTable(el: Element): Table {
+function wordTable(el: Element, prefix: NumberPrefix): Table {
   const rows: Cell[][] = [];
   let previous = new Map<number, Cell>();
   let headerRows = 0;
@@ -211,10 +262,10 @@ function wordTable(el: Element): Table {
       if (vm && attr(vm, "val") !== "restart" && above && above.colspan === width) {
         above.rowspan++;
         merged.set(col, above);
-        const extra = wordText(tc).trim();
+        const extra = wordText(tc, prefix).trim();
         if (extra) above.text += "\n" + extra;
       } else {
-        const c = cell(wordText(tc).trimEnd(), width);
+        const c = cell(wordText(tc, prefix).trimEnd(), width);
         row.push(c);
         if (vm) merged.set(col, c);
       }
@@ -229,14 +280,18 @@ function wordTable(el: Element): Table {
 }
 
 export async function parseDocx(file: File): Promise<Block[]> {
-  const xml = new DOMParser().parseFromString(await documentXml(file), "application/xml");
+  const data = await file.arrayBuffer();
+  const parser = new DOMParser();
+  const xml = parser.parseFromString(await documentXml(data), "application/xml");
   if (xml.querySelector("parsererror")) throw new Error("خواندن سند Word ممکن نبود.");
   const body = child(xml.documentElement, "body");
   if (!body) throw new Error("سند Word محتوای قابل خواندن ندارد.");
+  const numbering = body.getElementsByTagNameNS("*", "numPr").length ? await documentXml(data, "word/numbering.xml") : "";
+  const prefix = numbering ? numberingPrefix(parser.parseFromString(numbering, "application/xml")) : () => "";
   const blocks: Block[] = [];
   const walk = (node: Element) => {
-    if (node.localName === "p") blocks.push({ kind: "paragraph", text: wordText(node).replace(/\n$/, "") });
-    else if (node.localName === "tbl") blocks.push(wordTable(node));
+    if (node.localName === "p") blocks.push({ kind: "paragraph", text: wordText(node, prefix).replace(/\n$/, "") });
+    else if (node.localName === "tbl") blocks.push(wordTable(node, prefix));
     else if (["sdt", "sdtContent", "customXml", "ins"].includes(node.localName)) Array.from(node.children).forEach(walk);
   };
   Array.from(body.children).forEach(walk);

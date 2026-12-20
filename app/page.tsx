@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { defaults, example, fragment, htmlDocument, parseDocx, parseHtml, parseText, plainText, type Block, type Settings, type Sheet, type Table } from "@/lib/formatter";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
+import { defaults, example, formattedText, fragment, htmlDocument, parseDocx, parseHtml, parseText, plainText, type Block, type Sheet, type TableFormatting } from "@/lib/formatter";
 
 const paths: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12M15 9v12M3 15h18"/></>,
@@ -79,7 +79,9 @@ export default function Home() {
   const [activeId, setActiveId] = useState(example.id);
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(true);
-  const [view, setView] = useState<"preview" | "code">("preview");
+  const [view, setView] = useState<"text" | "fragment" | "document" | "preview">("text");
+  const [showPaste, setShowPaste] = useState(false);
+  const [editingTable, setEditingTable] = useState<number | null>(null);
 
   const [draft, setDraft] = useState("");
   const [pastedBlocks, setPastedBlocks] = useState<Block[] | null>(null);
@@ -91,15 +93,25 @@ export default function Home() {
   const [online, setOnline] = useState(true);
   const [showInstall, setShowInstall] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
   const sheet = sheets.find(s => s.id === activeId) || sheets[0];
   const tables = sheet.blocks.flatMap((b, index) => b.kind === "table" ? [{ table: b, index }] : []);
-  const selectedTable = sheet.blocks[sheet.selected]?.kind === "table" ? sheet.blocks[sheet.selected] as Table : undefined;
-  const blocks = selectedTable ? [selectedTable] : sheet.blocks;
-  const format = sheet.settings.output || "document";
-  const output = format === "document" ? htmlDocument(blocks, sheet.settings, sheet.name) : fragment(blocks, sheet.settings);
-  const preview = htmlDocument(blocks, { ...sheet.settings, inline: true }, sheet.name).replace("margin: 32px;", "margin: 0;");
-  const rowCount = tables.reduce((count, item) => count + item.table.rows.length, 0);
+  const blocks = sheet.blocks;
+  const selectedTable = editingTable === null ? undefined : tables.find(item => item.index === editingTable)?.table;
+  const tableSettings = { ...sheet.settings, ...selectedTable?.formatting };
+  const format = useMemo(() => ({
+    text: formattedText(blocks, sheet.settings),
+    fragment: fragment(blocks, sheet.settings),
+    document: htmlDocument(blocks, sheet.settings, sheet.name),
+  }), [blocks, sheet.settings, sheet.name]);
+  const output = view === "preview" ? format.fragment : format[view];
   const [editingName, setEditingName] = useState(false);
+
+  useEffect(() => {
+    const dialog = settingsDialog.current;
+    if (selectedTable && dialog && !dialog.open) dialog.showModal();
+    else if (!selectedTable && dialog?.open) dialog.close();
+  }, [selectedTable]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -148,15 +160,14 @@ export default function Home() {
   function updateSheet(update: Partial<Sheet>) {
     setSheets(current => current.map(s => s.id === sheet.id ? { ...s, ...update } : s));
   }
-  function setting<K extends keyof Settings>(key: K, value: Settings[K]) {
-    updateSheet({ settings: { ...sheet.settings, [key]: value } });
-  }
   function addSheet(name?: string, content?: Block[]) {
     const next = newSheet(name, content);
-    if (content) next.selected = content.findIndex(b => b.kind === "table");
     setSheets(current => [...current, next]);
     setActiveId(next.id);
-    setView("preview");
+    setView("text");
+    setEditingTable(null);
+    setEditingName(false);
+    setShowPaste(false);
     setDraft("");
     setPastedBlocks(null);
   }
@@ -184,8 +195,15 @@ export default function Home() {
     } finally { setBusy(false); if (inputRef.current) inputRef.current.value = ""; }
   }
   function handleDrop(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault(); setDragging(false);
     void importFile(event.dataTransfer.files[0]);
+  }
+  function handleDragOver(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragging(true);
   }
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const rich = event.clipboardData.getData("text/html");
@@ -197,10 +215,10 @@ export default function Home() {
   function convertPaste() {
     const text = draft.trim();
     const parsed = pastedBlocks || (/<(?:table|html|p|div|thead|tbody)[\s>]/i.test(text) ? parseHtml(text) : parseText(text));
-    if (!parsed.length) { setNotice({ text: "ابتدا جدول Word، کد HTML یا متن را جای‌گذاری کنید.", error: true }); return; }
-    if (!sheet.blocks.length) updateSheet({ blocks: parsed, selected: parsed.findIndex(b => b.kind === "table") });
+    if (!parsed.some(b => b.kind === "table" || b.text.trim())) { setNotice({ text: "ابتدا جدول Word، کد HTML یا متن را جای‌گذاری کنید.", error: true }); return; }
+    if (!sheet.blocks.length) updateSheet({ blocks: parsed, selected: -1 });
     else addSheet("سند جای‌گذاری‌شده", parsed);
-    setDraft(""); setPastedBlocks(null); setView("preview");
+    setDraft(""); setPastedBlocks(null); setView("text"); setShowPaste(false);
     setNotice({ text: "محتوا با موفقیت قالب‌بندی شد." });
   }
   async function copy(value: string, rich = false) {
@@ -215,16 +233,20 @@ export default function Home() {
         if (!ok) throw new Error();
       }
       setNotice({ text: rich ? "محتوای قالب‌بندی‌شده کپی شد." : "در کلیپ‌بورد کپی شد." });
-    } catch { setNotice({ text: "دسترسی به کلیپ‌بورد مسدود شد. کد را از نمای HTML انتخاب و کپی کنید.", error: true }); setView("code"); }
+    } catch { setNotice({ text: "دسترسی به کلیپ‌بورد مسدود شد. متن خروجی را انتخاب و کپی کنید.", error: true }); }
   }
-  function download() {
-    const url = URL.createObjectURL(new Blob([htmlDocument(blocks, sheet.settings, sheet.name)], { type: "text/html;charset=utf-8" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${sheet.name}${selectedTable ? "-table-" + (tables.findIndex(t => t.index === sheet.selected) + 1) : ""}.html`; anchor.click();
+  function download(kind: "txt" | "html") {
+    const value = kind === "txt" ? format.text : format.document;
+    const url = URL.createObjectURL(new Blob([value], { type: `${kind === "txt" ? "text/plain" : "text/html"};charset=utf-8` }));
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${sheet.name}.${kind}`; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice({ text: "فایل HTML دانلود شد." });
+    setNotice({ text: `فایل ${kind.toUpperCase()} دانلود شد.` });
   }
-  function setTable(update: Partial<Table>) {
-    updateSheet({ blocks: sheet.blocks.map((b, i) => i === sheet.selected && b.kind === "table" ? { ...b, ...update } : b) });
+  function setTable(update?: TableFormatting) {
+    setSheets(current => current.map(s => s.id === sheet.id ? {
+      ...s,
+      blocks: s.blocks.map((b, i) => i === editingTable && b.kind === "table" ? { ...b, formatting: update ? { ...b.formatting, ...update } : undefined } : b),
+    } : s));
   }
   async function installApp() {
     if (!install) { setShowInstall(true); return; }
@@ -240,55 +262,70 @@ export default function Home() {
     </header>
     <input type="file" accept=".docx,.html,.htm,.txt" ref={inputRef} onChange={e => void importFile(e.target.files?.[0])} hidden/>
     <nav className="tabs" aria-label="فضاهای کاری اسناد">
-      <div className="tab-list">{sheets.map(s => <div key={s.id} className={`tab ${s.id === sheet.id ? "active" : ""}`}><button onClick={() => { setActiveId(s.id); setEditingName(false); }} className="tab-name"><Icon name="file" size={16}/><span>{s.name}</span></button><button className="tab-close" title="بستن برگه" aria-label={`بستن ${s.name}`} onClick={() => closeSheet(s.id)}><Icon name="close" size={14}/></button></div>)}</div>
+      <div className="tab-list">{sheets.map(s => <div key={s.id} className={`tab ${s.id === sheet.id ? "active" : ""}`}><button onClick={() => { setActiveId(s.id); setEditingName(false); setEditingTable(null); setShowPaste(false); }} className="tab-name"><Icon name="file" size={16}/><span>{s.name}</span></button><button className="tab-close" title="بستن برگه" aria-label={`بستن ${s.name}`} onClick={() => closeSheet(s.id)}><Icon name="close" size={14}/></button></div>)}</div>
       <button className="add-tab" onClick={() => addSheet()} title="فضای کاری جدید"><Icon name="plus" size={19}/><span>برگه جدید</span></button>
     </nav>
     <main className="workspace">
-      <aside className="sidebar">
-        <div className="section-title"><span>ورودی</span><Icon name="upload" size={16}/></div>
-        <div className={`dropzone ${dragging ? "dragging" : ""}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleDrop}>
-          <div className="upload-symbol"><Icon name="upload" size={22}/></div><strong>{busy ? "در حال خواندن سند…" : "فایل Word را اینجا رها کنید"}</strong><p>DOCX، HTML یا TXT</p><button className="button upload-button" onClick={() => inputRef.current?.click()} disabled={busy}>انتخاب فایل <Icon name="arrow" size={14}/></button>
-        </div>
-        <div className="divider"><span>یا جای‌گذاری محتوا</span></div>
-        <label className="paste-label" htmlFor="source"><Icon name="clipboard" size={16}/> جای‌گذاری از Word</label>
-        <textarea dir="auto" id="source" placeholder="جدول یا متن را از Word کپی کرده و اینجا جای‌گذاری کنید…" value={draft} onPaste={handlePaste} onChange={e => { setDraft(e.target.value); setPastedBlocks(null); }} />
-        <button className="button convert-button" onClick={convertPaste} disabled={!draft.trim()}><Icon name="grid" size={16}/> قالب‌بندی محتوا <Icon name="arrow" size={15}/></button>
-        <div className="sidebar-separator"/>
-        <div className="section-title"><span>محتوای سند</span><span className="count">{tables.length}</span></div>
-        <button className={`nav-item ${!selectedTable ? "selected" : ""}`} onClick={() => updateSheet({ selected: -1 })}><Icon name="document" size={17}/><span><strong>کل سند</strong><small>{sheet.blocks.filter(b => b.kind === "paragraph").length} بخش متنی · {tables.length} جدول</small></span><Icon name="chev" size={14}/></button>
-        {tables.map(({ table, index }, i) => <button key={index} className={`nav-item ${sheet.selected === index ? "selected" : ""}`} onClick={() => updateSheet({ selected: index })}><Icon name="grid" size={17}/><span><strong>جدول {i + 1}</strong><small>{table.rows.length} ردیف · {Math.max(...table.rows.map(r => r.reduce((sum,c) => sum + c.colspan, 0)), 0)} ستون</small></span><Icon name="chev" size={14}/></button>)}
-        {!tables.length && <p className="empty-sidebar">جدول‌های واردشده اینجا نمایش داده می‌شوند.</p>}
-        <div className="sidebar-bottom"><Icon name="shield" size={18}/><span><strong>حریم خصوصی اسناد</strong><small>اسناد فقط در مرورگر شما پردازش و ذخیره می‌شوند.</small></span></div>
-      </aside>
-
-      <section className="main-panel">
-        <div className="heading"><div><div className="breadcrumb">فضای کاری <Icon name="chev" size={13}/> <span>{selectedTable ? `جدول ${tables.findIndex(t => t.index === sheet.selected) + 1}` : "کل سند"}</span></div><div className="document-title">{editingName ? <input autoFocus value={sheet.name} maxLength={70} onChange={e => updateSheet({ name: e.target.value })} onBlur={() => { if (!sheet.name.trim()) updateSheet({ name: "برگه بدون عنوان" }); setEditingName(false); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} /> : <><h1>{sheet.name}</h1><button className="icon-button" title="تغییر نام برگه" onClick={() => setEditingName(true)}><Icon name="edit" size={16}/></button></>}</div><p>قالب HTML سازگار برای اسناد کاری شما.</p></div><div className="ready-badge"><span/> {sheet.blocks.length ? "آماده خروجی" : "در انتظار ورودی"}</div></div>
-        <div className="metrics"><div><span className="metric-icon"><Icon name="grid" size={18}/></span><span><small>جدول‌ها</small><strong>{tables.length}</strong></span></div><div><span className="metric-icon blue"><Icon name="document" size={18}/></span><span><small>تعداد ردیف‌ها</small><strong>{rowCount}</strong></span></div><div><span className="metric-icon amber"><Icon name="code" size={18}/></span><span><small>خروجی</small><strong>HTML</strong></span></div></div>
-        <div className="preview-card">
-          <div className="preview-toolbar"><div className="segmented"><button className={view === "preview" ? "on" : ""} onClick={() => setView("preview")}><Icon name="eye" size={17}/> پیش‌نمایش</button><button className={view === "code" ? "on" : ""} onClick={() => setView("code")}><Icon name="code" size={17}/> HTML</button></div><div className="toolbar-actions"><button className="button small-button" disabled={!blocks.length} onClick={() => void copy(output)}><Icon name="copy" size={16}/> کپی HTML</button><button className="button small-button" disabled={!blocks.length} onClick={download} title="دانلود HTML" aria-label="دانلود HTML"><Icon name="download" size={16}/></button></div></div>
-          <div className="canvas">
-            {!blocks.length ? <div className="empty-state"><div className="empty-icon"><Icon name="grid" size={36}/></div><h2>با وارد کردن سند شروع کنید</h2><p>فایل Word را باز کنید یا جدولی را جای‌گذاری کنید تا خروجی قالب‌بندی‌شده نمایش داده شود.</p><button className="button primary" onClick={() => inputRef.current?.click()}><Icon name="upload"/> باز کردن سند</button></div> : view === "preview" ? <div className="paper"><div className="paper-header"><span><Icon name="file" size={15}/> {selectedTable ? "جدول قالب‌بندی‌شده" : "پیش‌نمایش سند"}</span><span className="paper-label" dir="ltr">{sheet.settings.direction.toUpperCase()} · UTF-8</span></div><div className="preview-content" dir={sheet.settings.direction} dangerouslySetInnerHTML={{ __html: fragment(blocks, { ...sheet.settings, inline: true }) }}/><div className="paper-footer"><span>پیش‌نمایش HTML</span><span><Icon name="check" size={14}/> ساختار حفظ شده</span></div></div> : <div className="code-panel"><div className="code-head"><span>کد HTML</span><span>{output.split("\n").length} خط</span></div><pre dir="ltr"><code>{output}</code></pre></div>}
+      <section className={`document-pane input-pane ${dragging ? "dragging" : ""}`} onDragOver={handleDragOver} onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragging(false); }} onDrop={handleDrop} aria-label="سند ورودی">
+        <header className="pane-header">
+          <div className="pane-title"><span className="pane-icon"><Icon name="file" size={20}/></span><div><h1>سند اصلی</h1><p>{tables.length.toLocaleString("fa-IR")} جدول شناسایی شده</p></div></div>
+          <div className="toolbar-actions">
+            <button className="button small-button" onClick={() => setShowPaste(value => !value)} aria-expanded={showPaste || !blocks.length}><Icon name="clipboard" size={16}/> جای‌گذاری</button>
+            <button className="button small-button" onClick={() => inputRef.current?.click()} disabled={busy}><Icon name="upload" size={16}/> انتخاب فایل</button>
           </div>
-          <div className="preview-footer"><span><Icon name="info" size={15}/> {view === "code" ? "کد منبع را انتخاب و در برنامه خود جای‌گذاری کنید." : "از جدول انتخاب‌شده یا کل سند خروجی بگیرید."}</span><span className="mono">HTML5 / UTF-8</span></div>
+        </header>
+        <div className="pane-meta">
+          <div className="document-title">{editingName ? <input autoFocus value={sheet.name} maxLength={70} onChange={e => updateSheet({ name: e.target.value })} onBlur={() => { if (!sheet.name.trim()) updateSheet({ name: "برگه بدون عنوان" }); setEditingName(false); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} /> : <><h2 title={sheet.name}>{sheet.name}</h2><button className="icon-button" title="تغییر نام برگه" aria-label="تغییر نام برگه" onClick={() => setEditingName(true)}><Icon name="edit" size={15}/></button></>}</div>
+          <span className="meta-note">DOCX / HTML / TXT</span>
         </div>
-        <div className="output-actions"><span>متن سند را نیاز دارید؟ <button onClick={() => void copy(plainText(sheet.blocks.filter(b => b.kind === "paragraph")))} disabled={!sheet.blocks.some(b => b.kind === "paragraph")}>کپی متن سند</button></span><button className="button" onClick={() => void copy(preview, true)} disabled={!blocks.length}><Icon name="clipboard" size={16}/> کپی محتوای قالب‌بندی‌شده</button></div>
+        <div className="pane-scroll" key={sheet.id}>
+          {(showPaste || !blocks.length) && <div className="paste-box">
+            <label htmlFor="source">متن یا جدول را از Word جای‌گذاری کنید</label>
+            <textarea dir="auto" id="source" placeholder="محتوای سند…" value={draft} onPaste={handlePaste} onChange={e => { setDraft(e.target.value); setPastedBlocks(null); }}/>
+            <button className="button primary small-button" onClick={convertPaste} disabled={!draft.trim()}><Icon name="grid" size={16}/> قالب‌بندی محتوا</button>
+          </div>}
+          {!blocks.length ? <div className="empty-state dropzone" onClick={() => inputRef.current?.click()}><div className="empty-icon"><Icon name="upload" size={32}/></div><h2>{busy ? "در حال خواندن فایل…" : "فایل را اینجا رها کنید"}</h2><p>یا با انتخاب فایل، سند جدیدی وارد کنید.</p><button className="button" disabled={busy} onClick={e => { e.stopPropagation(); inputRef.current?.click(); }}>باز کردن سند</button></div> : <div className="source-document">
+            {blocks.map((block, index) => block.kind === "paragraph" ? <p key={index} dir="auto" className="source-paragraph">{block.text || "\u00a0"}</p> : <section className="source-table" key={index}>
+              <div className="table-bar"><span><Icon name="grid" size={15}/> جدول {(tables.findIndex(item => item.index === index) + 1).toLocaleString("fa-IR")}</span><button className="button table-settings-button" onClick={() => setEditingTable(index)} title="تنظیمات این جدول" aria-label={`تنظیمات جدول ${tables.findIndex(item => item.index === index) + 1}`}><Icon name="settings" size={17}/> تنظیمات</button></div>
+              <div className="source-table-scroll"><table dir={sheet.settings.direction}><tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} colSpan={cell.colspan} rowSpan={cell.rowspan}>{cell.text}</td>)}</tr>)}</tbody></table></div>
+            </section>)}
+          </div>}
+        </div>
+        {dragging && <div className="drop-overlay"><div className="empty-icon"><Icon name="upload" size={32}/></div><strong>فایل جدید را رها کنید</strong></div>}
+        <div className="pane-footer"><Icon name="info" size={15}/> فایل جدید را در هر نقطه از ستون ورودی رها کنید.</div>
       </section>
 
-      <aside className="settings-panel">
-        <div className="section-title"><span>تنظیمات قالب</span><Icon name="settings" size={17}/></div>
-        <div className="preset"><div className="preset-icon"><Icon name="check" size={19}/></div><div><strong>قالب رسمی</strong><small>سبک جدول سازگار</small></div></div>
-        <div className="setting-group"><h3>جهت متن</h3><div className="direction-control"><button className={sheet.settings.direction === "rtl" ? "on" : ""} onClick={() => setting("direction","rtl")}><span dir="rtl">←</span> راست‌چین</button><button className={sheet.settings.direction === "ltr" ? "on" : ""} onClick={() => setting("direction","ltr")}><span>→</span> چپ‌چین</button></div><p>برای فارسی و عربی راست‌چین را انتخاب کنید.</p></div>
-        <div className="setting-group"><h3>ظاهر جدول</h3>
-          <Switch title="سطرهای عنوان" description="عنوان‌های خاکستری و پررنگ" checked={sheet.settings.header} onChange={() => setting("header", !sheet.settings.header)}/>
-          {selectedTable && sheet.settings.header && <label className="range-label">تعداد سطرهای عنوان<input type="number" min={0} max={selectedTable.rows.length} value={selectedTable.headerRows} onChange={e => setTable({ headerRows: Math.max(0, Math.min(selectedTable.rows.length, Math.trunc(Number(e.target.value) || 0))) })}/></label>}
-          <Switch title="سطر جمع" description="برجسته کردن جمع نهایی" checked={sheet.settings.footer} onChange={() => setting("footer", !sheet.settings.footer)}/>
-          {selectedTable && sheet.settings.footer && <label className="check-label"><input type="checkbox" checked={selectedTable.footer} onChange={e => setTable({ footer: e.target.checked })}/> سطر آخر به عنوان جمع</label>}
-          <Switch title="جهت اعداد" description="نمایش اعداد و تاریخ از چپ به راست" checked={sheet.settings.numeric} onChange={() => setting("numeric", !sheet.settings.numeric)}/>
-          <Switch title="استایل درون‌خطی" description="برای ویرایشگرهای محدود HTML" checked={sheet.settings.inline} onChange={() => setting("inline", !sheet.settings.inline)}/>
+      <section className="document-pane output-pane" aria-label="خروجی سند">
+        <header className="pane-header">
+          <div className="pane-title"><span className="pane-icon output-icon"><Icon name="code" size={20}/></span><div><h2>سند فرمت‌شده</h2><p>خروجی کامل، آماده کپی</p></div></div>
+          <button className="button primary copy-all" disabled={!blocks.length} onClick={() => void copy(output, view === "preview")}><Icon name="copy" size={17}/> کپی کل سند</button>
+        </header>
+        <div className="output-toolbar">
+          <label className="format-select"><span>نمای خروجی</span><select value={view} onChange={e => setView(e.target.value as typeof view)}><option value="text">متن + HTML جدول‌ها</option><option value="fragment">قطعه کد HTML</option><option value="document">سند کامل HTML</option><option value="preview">پیش‌نمایش HTML</option></select></label>
+          <div className="toolbar-actions"><button className="button small-button" disabled={!blocks.length} onClick={() => download("txt")} title="دانلود متن و کد جدول‌ها"><Icon name="download" size={16}/> TXT</button><button className="button small-button" disabled={!blocks.length} onClick={() => download("html")} title="دانلود سند HTML"><Icon name="download" size={16}/> HTML</button></div>
         </div>
-        <div className="setting-group export-group"><h3>خروجی HTML</h3><label className="radio-option"><input type="radio" name="output" checked={format === "document"} onChange={() => setting("output", "document")}/><span><strong>سند کامل HTML</strong><small>شامل ساختار صفحه و CSS</small></span></label><label className="radio-option"><input type="radio" name="output" checked={format === "fragment"} onChange={() => setting("output", "fragment")}/><span><strong>قطعه کد HTML</strong><small>آماده جای‌گذاری در ویرایشگر</small></span></label><button className="button primary export-button" disabled={!blocks.length} onClick={() => void copy(output)}><Icon name="copy" size={18}/> کپی HTML</button><button className="button export-button" disabled={!blocks.length} onClick={download}><Icon name="download" size={18}/> دانلود HTML</button><button className="reset-button" onClick={() => updateSheet({ settings: { ...defaults } })}><Icon name="reset" size={15}/> بازنشانی تنظیمات</button></div>
-      </aside>
+        <div className="pane-scroll output-scroll" key={sheet.id}>
+          {!blocks.length ? <div className="empty-state"><div className="empty-icon"><Icon name="code" size={32}/></div><h2>خروجی سند اینجا نمایش داده می‌شود</h2><p>پس از وارد کردن فایل، متن و کد جدول‌ها آماده خواهند بود.</p></div> : view === "text" ? <textarea className="output-text" aria-label="متن کامل سند و کد HTML جدول‌ها" readOnly value={format.text} dir="rtl" spellCheck={false}/> : view === "preview" ? <div className="rendered-document" dir={sheet.settings.direction} dangerouslySetInnerHTML={{ __html: format.fragment }}/> : <textarea className="output-text html-code" aria-label="کد HTML کامل سند" readOnly dir="ltr" spellCheck={false} value={output}/>}
+        </div>
+        <div className="pane-footer"><span><Icon name="check" size={15}/> {view === "text" ? "متن عادی و کد HTML جدول‌ها، به ترتیب سند" : "خروجی شامل تمام محتوای سند است"}</span><span className="meta-note" dir="ltr">UTF-8</span></div>
+      </section>
     </main>
+    <dialog ref={settingsDialog} className="table-dialog" onClose={() => setEditingTable(null)} onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }} aria-labelledby="table-dialog-title">
+      {selectedTable && <div className="dialog-content">
+        <div className="dialog-header"><div className="pane-title"><span className="pane-icon"><Icon name="settings" size={22}/></span><div><h2 id="table-dialog-title">تنظیمات جدول {(tables.findIndex(item => item.index === editingTable) + 1).toLocaleString("fa-IR")}</h2><p>{selectedTable.rows.length.toLocaleString("fa-IR")} ردیف</p></div></div><button className="icon-button" aria-label="بستن تنظیمات" onClick={() => settingsDialog.current?.close()}><Icon name="close" size={21}/></button></div>
+        <div className="setting-group"><h3>جهت متن</h3><div className="direction-control"><button className={tableSettings.direction === "rtl" ? "on" : ""} onClick={() => setTable({ direction: "rtl" })} aria-pressed={tableSettings.direction === "rtl"}>راست‌چین</button><button className={tableSettings.direction === "ltr" ? "on" : ""} onClick={() => setTable({ direction: "ltr" })} aria-pressed={tableSettings.direction === "ltr"}>چپ‌چین</button></div></div>
+        <div className="setting-group"><h3>ظاهر جدول</h3>
+          <Switch title="سطرهای عنوان" description="عنوان‌های خاکستری و پررنگ" checked={tableSettings.header} onChange={() => setTable({ header: !tableSettings.header })}/>
+          {tableSettings.header && <label className="range-label">تعداد سطرهای عنوان<input type="number" min={0} max={selectedTable.rows.length} value={selectedTable.formatting?.headerRows ?? selectedTable.headerRows} onChange={e => setTable({ headerRows: Math.max(0, Math.min(selectedTable.rows.length, Math.trunc(Number(e.target.value) || 0))) })}/></label>}
+          <Switch title="سطر جمع" description="برجسته کردن جمع نهایی" checked={tableSettings.footer} onChange={() => setTable({ footer: !tableSettings.footer })}/>
+          {tableSettings.footer && <label className="check-label"><input type="checkbox" checked={selectedTable.formatting?.hasFooter ?? selectedTable.footer} onChange={e => setTable({ hasFooter: e.target.checked })}/> سطر آخر به عنوان جمع</label>}
+          <Switch title="جهت اعداد" description="نمایش اعداد و تاریخ از چپ به راست" checked={tableSettings.numeric} onChange={() => setTable({ numeric: !tableSettings.numeric })}/>
+          <Switch title="استایل درون‌خطی" description="برای ویرایشگرهای محدود HTML" checked={tableSettings.inline} onChange={() => setTable({ inline: !tableSettings.inline })}/>
+        </div>
+        <div className="dialog-actions"><button className="button" onClick={() => setTable()}><Icon name="reset" size={16}/> بازنشانی</button><button className="button primary" onClick={() => settingsDialog.current?.close()}><Icon name="check" size={17}/> انجام شد</button></div>
+      </div>}
+    </dialog>
+
     <footer className="statusbar"><span><span className={`status-dot ${online ? "" : "offline"}`}/>{online ? (offlineReady ? "آماده استفاده آفلاین" : "آنلاین") : "آفلاین"}<span className="status-divider"/> {saved ? "ذخیره‌شده روی دستگاه" : "ذخیره محلی در دسترس نیست"}</span><span>tableForm <span className="status-divider"/> {sheets.length} برگه باز</span></footer>
     {notice && <div role="status" className={`toast ${notice.error ? "error" : ""}`}><Icon name={notice.error ? "info" : "check"}/>{notice.text}<button className="icon-button" aria-label="بستن پیام" onClick={() => setNotice(null)}><Icon name="close" size={16}/></button></div>}
     {showInstall && <div className="modal-backdrop" onClick={() => setShowInstall(false)}><div className="modal" role="dialog" aria-modal="true" aria-label="نصب tableForm" onClick={e => e.stopPropagation()}><button className="modal-close icon-button" onClick={() => setShowInstall(false)} aria-label="بستن پنجره"><Icon name="close"/></button><div className="upload-symbol"><Icon name="monitor" size={25}/></div><h2>نصب tableForm</h2><p>منوی مرورگر را باز کنید و گزینه <strong>نصب برنامه</strong> یا <strong>افزودن به صفحه اصلی</strong> را انتخاب کنید. در Chrome یا Edge نماد نصب ممکن است در نوار آدرس نیز نمایش داده شود.</p><p>{offlineReady ? "برنامه ذخیره شده و آماده استفاده آفلاین است." : "پس از بارگذاری نسخه نهایی برنامه و ذخیره فایل‌های آن، می‌توانید آفلاین از آن استفاده کنید."}</p><button className="button primary" onClick={() => setShowInstall(false)}>متوجه شدم</button></div></div>}
