@@ -80,7 +80,8 @@ export default function Home() {
   const [activeId, setActiveId] = useState(initialSheet.id);
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(true);
-  const [view, setView] = useState<"text" | "fragment" | "document" | "preview">("text");
+  const [view, setView] = useState<"text" | "fragment" | "document">("text");
+  const [showPreview, setShowPreview] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editingTable, setEditingTable] = useState<number | null>(null);
 
@@ -105,7 +106,7 @@ export default function Home() {
     fragment: fragment(blocks, sheet.settings),
     document: htmlDocument(blocks, sheet.settings, sheet.name),
   }), [blocks, sheet.settings, sheet.name]);
-  const output = view === "preview" ? format.fragment : format[view];
+  const output = showPreview ? format.fragment : format[view];
   const [editingName, setEditingName] = useState(false);
 
   useEffect(() => {
@@ -168,6 +169,7 @@ export default function Home() {
     setSheets(current => content && current.length === 1 && current[0].id === initialSheet.id && !current[0].blocks.length ? [next] : [...current, next]);
     setActiveId(next.id);
     setView("text");
+    setShowPreview(false);
     setEditingTable(null);
     setEditingName(false);
     setShowPaste(false);
@@ -221,7 +223,7 @@ export default function Home() {
     if (!parsed.some(b => b.kind === "table" || b.text.trim())) { setNotice({ text: "ابتدا جدول Word، کد HTML یا متن را جای‌گذاری کنید.", error: true }); return; }
     if (!sheet.blocks.length) updateSheet({ blocks: parsed, selected: -1 });
     else addSheet("سند جای‌گذاری‌شده", parsed);
-    setDraft(""); setPastedBlocks(null); setView("text"); setShowPaste(false);
+    setDraft(""); setPastedBlocks(null); setView("text"); setShowPreview(false); setShowPaste(false);
     setNotice({ text: "محتوا با موفقیت قالب‌بندی شد." });
   }
   async function copy(value: string, rich = false) {
@@ -301,16 +303,19 @@ export default function Home() {
       <section className="document-pane output-pane" aria-label="خروجی سند">
         <header className="pane-header">
           <div className="pane-title"><span className="pane-icon output-icon"><Icon name="code" size={20}/></span><div><h2>سند فرمت‌شده</h2><p>خروجی کامل، آماده کپی</p></div></div>
-          <button className="button primary copy-all" disabled={!blocks.length} onClick={() => void copy(output, view === "preview")}><Icon name="copy" size={17}/> کپی کل سند</button>
+          <button className="button primary copy-all" disabled={!blocks.length} onClick={() => void copy(output, showPreview)}><Icon name="copy" size={17}/> کپی کل سند</button>
         </header>
         <div className="output-toolbar">
-          <label className="format-select"><span>نمای خروجی</span><select value={view} onChange={e => setView(e.target.value as typeof view)}><option value="text">متن + HTML جدول‌ها</option><option value="fragment">قطعه کد HTML</option><option value="document">سند کامل HTML</option><option value="preview">پیش‌نمایش HTML</option></select></label>
+          <div className="output-view-actions">
+            <label className="format-select"><span>نمای خروجی</span><select aria-label="نمای خروجی" value={view} onChange={e => { setView(e.target.value as typeof view); setShowPreview(false); }}><option value="text">متن + HTML جدول‌ها</option><option value="fragment">قطعه کد HTML</option><option value="document">سند کامل HTML</option></select></label>
+            <button className="button small-button preview-toggle" aria-pressed={showPreview} disabled={!blocks.length} onClick={() => setShowPreview(value => !value)}><Icon name="eye" size={16}/> پیش‌نمایش</button>
+          </div>
           <div className="toolbar-actions"><button className="button small-button" disabled={!blocks.length} onClick={() => download("txt")} title="دانلود متن و کد جدول‌ها"><Icon name="download" size={16}/> TXT</button><button className="button small-button" disabled={!blocks.length} onClick={() => download("html")} title="دانلود سند HTML"><Icon name="download" size={16}/> HTML</button></div>
         </div>
         <div className="pane-scroll output-scroll" key={sheet.id}>
-          {!blocks.length ? <div className="empty-state"><div className="empty-icon"><Icon name="code" size={32}/></div><h2>خروجی سند اینجا نمایش داده می‌شود</h2><p>پس از وارد کردن فایل، متن و کد جدول‌ها آماده خواهند بود.</p></div> : view === "text" ? <textarea className="output-text" aria-label="متن کامل سند و کد HTML جدول‌ها" readOnly value={format.text} dir="rtl" spellCheck={false}/> : view === "preview" ? <div className="rendered-document" dir={sheet.settings.direction} dangerouslySetInnerHTML={{ __html: format.fragment }}/> : <textarea className="output-text html-code" aria-label="کد HTML کامل سند" readOnly dir="ltr" spellCheck={false} value={output}/>}
+          {!blocks.length ? <div className="empty-state"><div className="empty-icon"><Icon name="code" size={32}/></div><h2>خروجی سند اینجا نمایش داده می‌شود</h2><p>پس از وارد کردن فایل، متن و کد جدول‌ها آماده خواهند بود.</p></div> : showPreview ? <div className="rendered-document" dir={sheet.settings.direction} dangerouslySetInnerHTML={{ __html: format.fragment }}/> : view === "text" ? <textarea className="output-text" aria-label="متن کامل سند و کد HTML جدول‌ها" readOnly value={format.text} dir="rtl" spellCheck={false}/> : <textarea className="output-text html-code" aria-label="کد HTML کامل سند" readOnly dir="ltr" spellCheck={false} value={output}/>}
         </div>
-        <div className="pane-footer"><span><Icon name="check" size={15}/> {view === "text" ? "متن عادی و کد HTML جدول‌ها، به ترتیب سند" : "خروجی شامل تمام محتوای سند است"}</span><span className="meta-note" dir="ltr">UTF-8</span></div>
+        <div className="pane-footer"><span><Icon name="check" size={15}/> {!showPreview && view === "text" ? "متن عادی و کد HTML جدول‌ها، به ترتیب سند" : "خروجی شامل تمام محتوای سند است"}</span><span className="meta-note" dir="ltr">UTF-8</span></div>
       </section>
     </main>
     <dialog ref={settingsDialog} className="table-dialog" onClose={() => setEditingTable(null)} onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }} aria-labelledby="table-dialog-title">
